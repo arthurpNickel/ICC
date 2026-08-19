@@ -5,13 +5,17 @@
 #include "utils.h"
 
 void eliminacaoGauss(double **A, double *b, int n) {
+  //acho que pivoateamento
   for (int i = 0; i < n; ++i) {
     int iMax = i;
+
     for (int k = i+1; k < n; ++k)
       if (fabs(A[k][i]) > fabs(A[iMax][i]))
-	iMax = k;
+	      iMax = k;
+
     if (iMax != i) {
       double *tmp, aux;
+      
       tmp = A[i];
       A[i] = A[iMax];
       A[iMax] = tmp;
@@ -21,12 +25,16 @@ void eliminacaoGauss(double **A, double *b, int n) {
       b[iMax] = aux;
     }
 
+
     for (int k = i+1; k < n; ++k) {
-      double m = A[k][i] / A[i][i];
-      A[k][i]  = 0.0;
-      for (int j = i+1; j < n; ++j)
-	A[k][j] -= A[i][j]*m;
-      b[k] -= b[i]*m;
+      double m = A[k][i] / A[i][i]; //encontra o m!
+
+      A[k][i]  = 0.0; //zera coeficiente da vez
+
+      for (int j = i+1; j < n; ++j) //multplica os outros coeficientes da mesma linha
+	      A[k][j] -= A[i][j]*m;
+
+      b[k] -= b[i]*m; 
     }
   }
 }
