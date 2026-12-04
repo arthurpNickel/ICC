@@ -112,6 +112,73 @@ O que olhar em cada grupo:
 - **Qualquer grupo:** `Runtime (RDTSC) [s]` / `RDTSC Runtime [s]` (tempo da região, total das chamadas); `call count`; `CPI` (menor = melhor).
 - Comparar versões: mesmo n, mesmo grupo, lado a lado (`grep` nas duas saídas).
 
+### Script: tabela para analise.txt (testado com a saída FLOPS\_DP real)
+
+**Como usar**
+
+1. Copie `tab.sh` e `cmp.sh` do doc e rode `chmod +x tab.sh cmp.sh`.
+2. Para cada saída, rode `./tab.sh saida_FLOPS_DP_v1.txt "$F" >> analise.txt`. O `F` é a lista de métricas separadas por `;`, e o bloco pronto está no doc.
+3. Para comparar versões, rode `./cmp.sh saida_v1.txt saida_v2.txt "RDTSC Runtime [s]" >> analise.txt`. Ele mostra v1, v2 e v2/v1 de cada região.
+
+**O que mudar na prova**
+
+- Troque o nome dos arquivos de saída pelos seus.
+- Escreva as métricas com o nome exato da 1ª coluna do LIKWID, porque um nome errado deixa a coluna vazia. O doc já tem os nomes de FLOPS\_DP, L2CACHE, L3CACHE e ENERGY.
+- O nome das regiões não precisa mudar, porque o script lê qualquer uma (`gauss_N`, `retro_N`).
+- Meça um core só (`-C 3`).
+- Para o tempo, use `RDTSC Runtime [s]`, que já soma as 6 chamadas
+
+**tab.sh**: uma linha por região, uma coluna por métrica (qualquer grupo). Nome da métrica = exatamente como aparece na 1ª coluna da tabela do LIKWID.
+
+```bash
+#!/bin/bash
+# uso: ./tab.sh <saida_likwid.txt> "<metrica1;metrica2;...>"
+awk -F'|' -v lista="$2" '
+BEGIN { nm = split(lista, M, ";"); printf "%-12s", "regiao"; for (i=1;i<=nm;i++) printf " | %s", M[i]; print "" }
+/^Region/ { split($1, a, "[ ,]"); r = a[2]; ordem[++nr] = r }
+{ k = $2; gsub(/^ +| +$/, "", k); v = $3; gsub(/ /, "", v); val[r, k] = v }
+END { for (j=1;j<=nr;j++) { r = ordem[j]; printf "%-12s", r; for (i=1;i<=nm;i++) printf " | %s", val[r, M[i]]; print "" } }
+' "$1"
+```
+
+**cmp.sh**: uma métrica, v1 × v2 lado a lado + razão v2/v1 (speedup de tempo = v1/v2).
+
+```bash
+#!/bin/bash
+# uso: ./cmp.sh <saida_v1.txt> <saida_v2.txt> "<metrica>"
+m() { awk -F'|' -v m="$2" '/^Region/{split($1,a,"[ ,]"); r=a[2]} {k=$2; gsub(/^ +| +$/,"",k)} k==m {v=$3; gsub(/ /,"",v); print r, v}' "$1"; }
+echo "regiao | v1 | v2 | v2/v1   ($3)"
+join <(m "$1" "$3" | sort) <(m "$2" "$3" | sort) | sort -t_ -k2 -n | awk '{printf "%s | %s | %s | %.2f\n", $1, $2, $3, ($2 != 0 ? $3/$2 : 0)}'
+```
+
+Montar a analise.txt:
+
+```bash
+chmod +x tab.sh cmp.sh
+F="RDTSC Runtime [s];call count;DP [MFLOP/s];AVX DP [MFLOP/s];CPI;Vectorization ratio [%]"
+{ echo "== FLOPS_DP v1 =="; ./tab.sh saida_FLOPS_DP_v1.txt "$F"; echo
+  echo "== FLOPS_DP v2 =="; ./tab.sh saida_FLOPS_DP_v2.txt "$F"; echo
+  echo "== L2CACHE v1 ==";  ./tab.sh saida_L2CACHE_v1.txt "RDTSC Runtime [s];L2 miss ratio;L2 miss rate;L2 request rate"; echo
+  ./cmp.sh saida_FLOPS_DP_v1.txt saida_FLOPS_DP_v2.txt "RDTSC Runtime [s]"; echo
+  ./cmp.sh saida_FLOPS_DP_v1.txt saida_FLOPS_DP_v2.txt "DP [MFLOP/s]"; } >> analise.txt
+```
+
+Nomes de métrica por grupo (conferir na saída):
+
+| Grupo | Métricas |
+| --- | --- |
+| todos | `RDTSC Runtime [s]`; `call count`; `CPI`; `Clock [MHz]` |
+| FLOPS\_DP | `DP [MFLOP/s]`; `AVX DP [MFLOP/s]`; `Packed [MUOPS/s]`; `Scalar [MUOPS/s]`; `Vectorization ratio [%]` |
+| L2CACHE | `L2 miss ratio`; `L2 miss rate`; `L2 request rate` |
+| L3CACHE | `L3 miss ratio`; `L3 miss rate`; `L3 request rate` |
+| L3 / MEM | `L3 data volume [GBytes]` / `Memory data volume [GBytes]`; `... bandwidth [MBytes/s]` |
+| ENERGY | `Energy [J]`; `Power [W]` |
+
+- Use `RDTSC Runtime [s]` (Region Info, 6 casas) e não `Runtime (RDTSC) [s]` (perde precisão: 0.0006). É o total das 6 chamadas.
+- Métrica com nome errado = coluna vazia. Copiar o nome da saída.
+- `>>` acrescenta; `>` apaga a analise.txt antes.
+- Mais de um core no `-C` muda a tabela (colunas STAT): o script assume 1 core.
+
 ## 1.2 Makefile pronto
 
 Arquivo testado: tutorial-likwid/Makefile (mesmo conteúdo, aqui com mais comentários). Linhas de comando começam com TAB.
@@ -170,9 +237,9 @@ Testado com gcc 13: `make -n` gera as linhas certas; sem LIKWID compila e roda.
 
 ### Makefile mínimo (base: 08-Performance Slide 16, likwid-perfctr / Marker API)
 
-```make
+```
 labSisLin: labSisLin.c linear.c utils.c
-	gcc -O3 -DLIKWID_PERFMON -I/home/soft/likwid/include labSisLin.c linear.c utils.c -o labSisLin -L/home/soft/likwid/lib -llikwid -lm
+	gcc -O3 -march=native -DLIKWID_PERFMON -I/home/soft/likwid/include labSisLin.c linear.c utils.c -o labSisLin -L/home/soft/likwid/lib -llikwid -lm
 ```
 
 - 2ª linha começa com TAB.
@@ -403,6 +470,26 @@ p=d[n-1]; for (k=n-2;k>=0;--k) p=p*(xa-x[k])+d[k];
 - Análise: olhar 1º `Vectorization ratio`, depois MFLOP/s, L2 miss ratio, tempo.
 - Testar: `./original < teste.dat | grep X > a; ./otimizado < teste.dat | grep X > b; diff a b`
 - Entrega: `tar czf entrega.tar.gz --exclude='*.dat' Makefile *.c *.h resultados analise.txt`
+
+**Script de medição** (`bash roda.sh`, troque teste.dat se preciso):
+
+```bash
+#!/bin/bash
+# roda.sh
+mkdir -p resultados
+for v in original otimizado; do
+  for g in FLOPS_DP L2CACHE; do
+    likwid-perfctr -C 3 -g $g -m ./$v < teste.dat > resultados/${v}_${g}.txt
+  done
+done
+grep -c Region resultados/*.txt   # tem que dar > 0 em todos
+```
+
+```bash
+# números que importam
+grep -E "Region|DP \[MFLOP|Vectorization|miss ratio" resultados/*.txt
+grep TEMPO resultados/original_FLOPS_DP.txt
+```
 
 ## Otimizações prováveis (código alvo → otimizado → análise)
 
@@ -687,3 +774,178 @@ if (norma < eps2) break;
 ```
 
 Análise: trecho O(n), ganho pequeno; custo real é o Gauss O(n³) por iteração (usar o U&J acima).
+
+### Jacobi: unroll & jam (m=2) + sem if + troca de ponteiros + 1/diag
+
+```c
+for (int i = 0; i < n; ++i) {
+  double s = b[i];
+  for (int j = 0; j < n; ++j)
+    if (j != i) s -= A[i][j] * x[j];
+  xn[i] = s / A[i][i];
+}
+for (int i = 0; i < n; ++i) x[i] = xn[i];
+```
+
+```c
+/* fora do laço de iterações: inv[i] = 1.0 / A[i][i]; */
+int i;
+for (i = 0; i < n - n%2; i += 2) {
+  double s0 = b[i], s1 = b[i+1];
+  for (int j = 0; j < n; ++j) {
+    s0 -= A[i][j]   * x[j];
+    s1 -= A[i+1][j] * x[j];
+  }
+  s0 += A[i][i] * x[i];  s1 += A[i+1][i+1] * x[i+1];   /* devolve o termo j==i */
+  xn[i] = s0 * inv[i];   xn[i+1] = s1 * inv[i+1];
+}
+for (; i < n; ++i) {
+  double s = b[i];
+  for (int j = 0; j < n; ++j) s -= A[i][j] * x[j];
+  s += A[i][i] * x[i];
+  xn[i] = s * inv[i];
+}
+double *tmp = x; x = xn; xn = tmp;   /* x e xn: ponteiros (malloc) */
+```
+
+### Tridiagonal: matriz cheia → 3 vetores (Thomas, O(n))
+
+```c
+for (int i = 0; i < n; ++i)
+  for (int k = i+1; k < n; ++k) {
+    double m = A[k][i] / A[i][i];
+    for (int j = i; j < n; ++j) A[k][j] -= A[i][j] * m;
+    b[k] -= b[i] * m;
+  }
+for (int i = n-1; i >= 0; --i) {
+  double s = b[i];
+  for (int j = i+1; j < n; ++j) s -= A[i][j] * x[j];
+  x[i] = s / A[i][i];
+}
+```
+
+```c
+/* a = sub (a[0] não usado), d = diag, c = super (c[n-1] não usado) */
+for (int i = 0; i < n-1; ++i) {
+  double m = a[i+1] / d[i];
+  d[i+1] -= c[i] * m;
+  b[i+1] -= b[i] * m;
+}
+x[n-1] = b[n-1] / d[n-1];
+for (int i = n-2; i >= 0; --i)
+  x[i] = (b[i] - c[i] * x[i+1]) / d[i];
+```
+
+### MMQ polinomial: montar sistema normal sem pow() + somas Σx^k uma vez
+
+```c
+for (int r = 0; r < m; ++r) {
+  for (int c = 0; c < m; ++c) {
+    A[r][c] = 0;
+    for (int i = 0; i < n; ++i) A[r][c] += pow(x[i], r) * pow(x[i], c);
+  }
+  b[r] = 0;
+  for (int i = 0; i < n; ++i) b[r] += y[i] * pow(x[i], r);
+}
+```
+
+```c
+double S[2*M-1] = {0};            /* S[k] = soma x^k, k = 0..2m-2 */
+for (int r = 0; r < m; ++r) b[r] = 0;
+for (int i = 0; i < n; ++i) {
+  double p = 1.0;
+  for (int k = 0; k < 2*m-1; ++k) {
+    S[k] += p;
+    if (k < m) b[k] += y[i] * p;
+    p *= x[i];
+  }
+}
+for (int r = 0; r < m; ++r)
+  for (int c = 0; c < m; ++c) A[r][c] = S[r+c];
+```
+
+### Trapézios: sem if + x = a + i\*h + unroll 4 acumuladores
+
+```c
+double s = 0, x = a;
+for (int i = 0; i <= n; ++i) {
+  if (i == 0 || i == n) s += f(x);
+  else                  s += 2*f(x);
+  x += h;
+}
+T = s * h / 2;
+```
+
+```c
+double s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+int i;
+for (i = 1; i <= n-1 - (n-1)%4; i += 4) {
+  s0 += f(a + i*h);      s1 += f(a + (i+1)*h);
+  s2 += f(a + (i+2)*h);  s3 += f(a + (i+3)*h);
+}
+for (; i < n; ++i) s0 += f(a + i*h);
+T = h * (0.5*(f(a) + f(b)) + (s0 + s1) + (s2 + s3));
+```
+
+### Simpson 1/3: sem if/% no laço, ímpares e pares separados (n par)
+
+```c
+double S = 0;
+for (int k = 0; k <= n; ++k) {
+  double c = (k == 0 || k == n) ? 1 : ((k % 2) ? 4 : 2);
+  S += c * f(a + k*h);
+}
+S *= h / 3;
+```
+
+```c
+double si = 0, sp = 0;
+for (int k = 1; k < n-1; k += 2) {
+  si += f(a + k*h);
+  sp += f(a + (k+1)*h);
+}
+si += f(a + (n-1)*h);
+S = h/3 * (f(a) + f(b) + 4*si + 2*sp);
+```
+
+### Lagrange: tirar if (j != i) + 1 divisão por termo
+
+```c
+double P = 0;
+for (int i = 0; i < n; ++i) {
+  double L = 1;
+  for (int j = 0; j < n; ++j)
+    if (j != i) L *= (xa - x[j]) / (x[i] - x[j]);
+  P += y[i] * L;
+}
+```
+
+```c
+double P = 0;
+for (int i = 0; i < n; ++i) {
+  double num = 1, den = 1;
+  for (int j = 0;   j < i; ++j) { num *= xa - x[j]; den *= x[i] - x[j]; }
+  for (int j = i+1; j < n; ++j) { num *= xa - x[j]; den *= x[i] - x[j]; }
+  P += y[i] * num / den;
+}
+```
+
+### MVM transposta (y = Aᵀx): troca de laços + unroll & jam (m=2)
+
+```c
+for (int j = 0; j < n; ++j)
+  for (int i = 0; i < n; ++i)
+    y[j] += A[i][j] * x[i];      /* acesso por coluna */
+```
+
+```c
+int i;
+for (i = 0; i < n - n%2; i += 2)
+  for (int j = 0; j < n; ++j)
+    y[j] += A[i][j]*x[i] + A[i+1][j]*x[i+1];
+for (; i < n; ++i)
+  for (int j = 0; j < n; ++j)
+    y[j] += A[i][j]*x[i];
+```
+
+Todos testados (gcc -O3): mesmo resultado que o alvo, diferença ≤ 1e-15 (ordem das somas).
